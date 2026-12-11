@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import builtins
 import importlib.util
+import sys
+import types
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
@@ -130,6 +132,7 @@ class TestJSONPath:
             return real_import(name, *args, **kwargs)
 
         monkeypatch.setattr(builtins, "__import__", fake_import)
+        assert fake_import("sys") is sys
         _compile_jsonpath.cache_clear()
         _jsonpath_backend.cache_clear()
         try:
@@ -156,3 +159,82 @@ class TestJSONPath:
         _jsonpath_backend.cache_clear()
         _, _, backend_error = _jsonpath_backend()
         assert backend_error.__module__.split(".")[0] == expected
+
+    def test_rfc9535_backend(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Cover the jsonpath-rfc9535 backend even when it is not installed."""
+        class FakeJSONPathError(Exception):
+            pass
+
+        class FakeCompiledQuery:
+            def __init__(self, query: str) -> None:
+                self.query = query
+
+            def find(self, data: Any) -> Any:
+                class Result:
+                    def values(self) -> list[Any]:
+                        return [data]
+
+                return Result()
+
+        class FakeEnvironment:
+            def compile(self, query: str) -> FakeCompiledQuery:
+                return FakeCompiledQuery(query)
+
+        fake_module = types.ModuleType("jsonpath_rfc9535")
+        fake_module.JSONPathEnvironment = FakeEnvironment  # type: ignore[attr-defined]
+        fake_module.JSONPathError = FakeJSONPathError  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "jsonpath_rfc9535", fake_module)
+        _compile_jsonpath.cache_clear()
+        _jsonpath_backend.cache_clear()
+        try:
+            compile_query, run_query, backend_error = _jsonpath_backend()
+            assert backend_error is FakeJSONPathError
+            compiled = compile_query("$.a")
+            assert list(run_query(compiled, {"a": 1})) == [{"a": 1}]
+        finally:
+            _compile_jsonpath.cache_clear()
+            _jsonpath_backend.cache_clear()
+
+    def test_python_jsonpath_backend(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Cover the python-jsonpath fallback even if jsonpath-rfc9535 is
+        installed."""
+        class FakeJSONPathError(Exception):
+            pass
+
+        class FakeCompiledQuery:
+            def __init__(self, query: str) -> None:
+                self.query = query
+
+            def findall(self, data: Any) -> list[Any]:
+                return [data]
+
+        class FakeEnvironment:
+            def __init__(self, strict: bool) -> None:
+                assert strict is True
+
+            def compile(self, query: str) -> FakeCompiledQuery:
+                return FakeCompiledQuery(query)
+
+        fake_module = types.ModuleType("jsonpath")
+        fake_module.JSONPathEnvironment = FakeEnvironment  # type: ignore[attr-defined]
+        fake_module.JSONPathError = FakeJSONPathError  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "jsonpath", fake_module)
+
+        real_import = builtins.__import__
+
+        def fake_import(name: str, *args: Any, **kwargs: Any) -> Any:
+            if name == "jsonpath_rfc9535":
+                raise ImportError(name)
+            return real_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", fake_import)
+        _compile_jsonpath.cache_clear()
+        _jsonpath_backend.cache_clear()
+        try:
+            compile_query, run_query, backend_error = _jsonpath_backend()
+            assert backend_error is FakeJSONPathError
+            compiled = compile_query("$.a")
+            assert run_query(compiled, {"a": 1}) == [{"a": 1}]
+        finally:
+            _compile_jsonpath.cache_clear()
+            _jsonpath_backend.cache_clear()

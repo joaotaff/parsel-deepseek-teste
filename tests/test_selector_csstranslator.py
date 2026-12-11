@@ -8,7 +8,7 @@ import gc
 import pickle
 import weakref
 from abc import ABC, abstractmethod
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from cssselect import __version__ as CSSSELECT_VERSION_STRING
@@ -170,6 +170,13 @@ class TestTranslatorBase(ABC):
     def test_unknown_pseudo_class(self, css: str, exc: type[Exception]) -> None:
         with pytest.raises(exc):
             self.c2x(css)
+
+
+def test_abstract_translator_property() -> None:
+    prop = cast("Any", TestTranslatorBase.tr_cls)
+    assert prop.fget is not None
+    with pytest.raises(NotImplementedError):
+        prop.fget(None)
 
 
 class TestHTMLTranslator(TestTranslatorBase):

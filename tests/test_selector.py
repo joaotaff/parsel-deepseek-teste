@@ -774,7 +774,9 @@ class TestSelector:
         )
         assert x1.extract() == ["<b>Options:</b>"]
 
-    @pytest.mark.skip("Text nodes lost parent node reference in lxml")
+    @pytest.mark.xfail(
+        reason="Text nodes lost parent node reference in lxml", strict=False
+    )
     def test_nested_select_on_text_nodes(self) -> None:
         # FIXME: does not work with lxml backend [upstream]
         r = self.sscls(text="<div><b>Options:</b>opt1</div><div><b>Other</b>opt2</div>")
@@ -1181,10 +1183,19 @@ class TestSelector:
         assert selector.root is None
         assert selector.type == "json"
 
-    def test_unsupported_declared_encoding(self) -> None:
+    @pytest.mark.parametrize("force_error", [False, True])
+    def test_unsupported_declared_encoding(
+        self, monkeypatch: pytest.MonkeyPatch, force_error: bool
+    ) -> None:
         """A syntax error other than an invalid byte sequence reaches the
         caller. Only some libxml2 versions consider an unsupported encoding
         declaration one."""
+        if force_error:
+
+            def boom(*args: Any, **kwargs: Any) -> None:
+                raise etree.XMLSyntaxError("boom", 0, 1, 1, None)
+
+            monkeypatch.setattr(etree, "fromstring", boom)
         text = '<?xml version="1.0" encoding="bogus"?><a/>'
         try:
             selector = self.sscls(text, type="xml")
